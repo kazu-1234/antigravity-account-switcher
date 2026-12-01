@@ -1,0 +1,59 @@
+{
+  "name": "antigravity-account-switcher",
+  "displayName": "Antigravity アカウント切替",
+  "description": "Antigravity IDE のログインアカウントをサイドバーからワンクリックで切り替え、残量（5時間枠・週枠）を表示する（ローカル用）",
+  "version": "0.1.0",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": { "vscode": "^1.101.0" },
+  "categories": ["Other"],
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "agAccount", "title": "Antigravity アカウント", "icon": "media/icon.svg" }
+      ]
+    },
+    "views": {
+      "agAccount": [
+        { "type": "webview", "id": "agAccount.view", "name": "アカウント" }
+      ]
+    },
+    "commands": [
+      { "command": "agAccount.open", "title": "Antigravity: アカウント画面を開く" },
+      { "command": "agAccount.pick", "title": "Antigravity: アカウントを切り替え" },
+      { "command": "agAccount.quickSwitch", "title": "Antigravity: アカウントをすぐ切り替え（2つなら即切替）" },
+      { "command": "agAccount.add", "title": "Antigravity: アカウントを追加" },
+      { "command": "agAccount.register", "title": "Antigravity: 今のアカウントを登録" },
+      { "command": "agAccount.refreshUsage", "title": "Antigravity: 残量を更新" },
+      { "command": "agAccount.checkUpdate", "title": "Antigravity: 拡張の更新を確認" }
+    ],
+    "configuration": {
+      "title": "Antigravity アカウント切替",
+      "properties": {
+        "agAccount.usage.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "残量（5時間枠・週枠）を取得して表示する。非公式 API（ローカルの言語サーバー）を使うため、気になる場合はオフにする"
+        },
+        "agAccount.usage.intervalMinutes": {
+          "type": "number",
+          "default": 10,
+          "minimum": 2,
+          "description": "残量を取得する間隔（分）。起動中、毎時この倍数の分（既定 10 → :00, :10, :20 …）に ±20 秒ずらして取得する。2 未満は 2 として扱う"
+        },
+        "agAccount.update.autoCheck": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "起動時に GitHub Releases の新しい版を確認し、あれば通知する（6 時間に 1 回まで）。\n\n[今すぐ更新を確認](command:agAccount.checkUpdate)"
+        },
+        "agAccount.resume.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "アカウント切替で再起動したあと、エージェントの画面を開き、直前に使っていた会話をそのまま続けられるようにする"
+        }
+      }
+    }
+  }
+}
