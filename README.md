@@ -30,9 +30,12 @@ Antigravity IDE のログインアカウント（Google アカウント）を、
 3. あとは［切替］を押すだけ
 
 ## 仕組み
-Antigravity IDE はログイン情報を `%APPDATA%\Antigravity IDE\User\globalStorage\state.vscdb`（SQLite）の
-`antigravityUnifiedStateSync.oauthToken`（トークン）と `antigravityUnifiedStateSync.userStatus`（メールなど）に持っています。
-この 2 つの値を `~/.antigravity-account-switcher/accounts/` にアカウントごとに保存し、切替時に書き戻します。
+Antigravity IDE はログイン情報を、Windows の資格情報マネージャの `gemini:antigravity`（言語サーバーが起動時に読む本体）と、
+`%APPDATA%\Antigravity IDE\User\globalStorage\state.vscdb`（SQLite）の
+`antigravityUnifiedStateSync.oauthToken`（トークン）・`antigravityUnifiedStateSync.userStatus`（メールなど）に持っています。
+これらの値を `~/.antigravity-account-switcher/accounts/` にアカウントごとに保存し、切替時に書き戻します。
+v0.2.0 以前で登録したアカウントには資格情報が保存されていません。そのアカウントへ切り替えたあと、
+サインインを求められたら同じアカウントでサインインし直してください（そのとき資格情報も自動で保存されます）。
 
 ログイン情報は Antigravity のメインプロセスがメモリに持ち、終了時に DB へ書き戻すため、起動中に書き換えても上書きされます。
 そこで切替時は、補助プロセス（`helper/apply-switch.js`、Antigravity 内蔵の Node で動く）を起動してから Antigravity を終了し、
@@ -48,7 +51,7 @@ Antigravity IDE はログイン情報を `%APPDATA%\Antigravity IDE\User\globalS
 ## インストール
 ```
 npx @vscode/vsce package
-"%LOCALAPPDATA%\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension antigravity-account-switcher-0.2.0.vsix
+"%LOCALAPPDATA%\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension antigravity-account-switcher-0.2.1.vsix
 ```
 
 ## 設定

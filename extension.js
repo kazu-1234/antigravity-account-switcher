@@ -241,11 +241,11 @@ async function doAdd() {
 
 function doRegister() {
   let active;
-  try { active = A.readActive(); } catch (e) {
+  try { active = A.readActive(true); } catch (e) {
     vscode.window.showErrorMessage(`ログイン情報を読めませんでした: ${e.message}`);
     return;
   }
-  if (!active.token) {
+  if (!active.token && !active.cred) {
     vscode.window.showErrorMessage('Antigravity にサインインしていません。先にサインインしてください。');
     return;
   }
@@ -312,7 +312,7 @@ function activate(context) {
   extContext = context;
   A.init(context.globalStorageUri.fsPath); // 保存 DB（state.vscdb）の場所を決める
   // 起動時に一度同期（初回は今のアカウントを「登録1」として自動登録）
-  try { A.sync(); } catch { /* ログイン情報が無い・読めない場合は未登録表示のまま */ }
+  try { A.sync(true); } catch { /* ログイン情報が無い・読めない場合は未登録表示のまま */ }
   // サインインの直後でメールの更新を待っているときは、待ち終わる頃にもう一度確かめる
   if (A.waitingMs() > 0) settleTimer = setTimeout(onCredentialChange, A.waitingMs() + 100);
   share.init(context); // 別 PC との残量の共有（同期するキーを VS Code に登録）

@@ -1,8 +1,9 @@
 // アカウントの保存・同期・切替の準備
 //
 // 仕組み:
-//   ログイン情報 = state.vscdb の OAUTH_KEY（トークン）＋ USER_STATUS_KEY（メールなどの表示用情報）の 2 行。
-//   この 2 行の値をスロット（"1", "2", …）ごとに accounts\ へ文字列のまま保存し、切替時に書き戻す。
+//   ログイン情報 = Windows の資格情報マネージャの gemini:antigravity（言語サーバーが起動時に読む本体。cred.js）
+//                ＋ state.vscdb の OAUTH_KEY（トークン）＋ USER_STATUS_KEY（メールなどの表示用情報）の 2 行。
+//   これらの値をスロット（"1", "2", …）ごとに accounts\ へ文字列のまま保存し、切替時に書き戻す。
 //   設定・拡張・会話の記録などは触らないので全アカウント共通のまま。
 // 実際の書き戻しは Antigravity の終了後に補助プロセスが行う（switcher.js・helper/apply-switch.js）。
 // ここでは「どの値を書くか」を決めるところまでを担当する。
@@ -11,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const C = require('./config');
 const D = require('./db');
+const K = require('./cred');
 
 let dbFile = ''; // state.vscdb のパス。activate で init から設定する
 
@@ -37,17 +39,42 @@ function writeText(p, text) {
 
 function tokenPath(slot) { return path.join(C.ACCOUNTS_DIR, `${slot}.token.txt`); }
 function userPath(slot) { return path.join(C.ACCOUNTS_DIR, `${slot}.user.txt`); }
+function credPath(slot) { return path.join(C.ACCOUNTS_DIR, `${slot}.cred.txt`); }
 
 function labelOf(slot) { return `${C.LABEL_PREFIX}${slot}`; }
 
-// ---------- 今のログイン状態（DB から読む） ----------
+// ---------- 今のログイン状態（資格情報と DB から読む） ----------
 
-// { token, user, email }。token / user は DB の値そのまま（無ければ null）、email は小文字に揃えたもの
-function readActive() {
+// 資格情報の読み取りは PowerShell の起動を伴い約 1 秒かかるので、毎回は読まない。
+// 資格情報が変わるのはサインイン・サインアウトのときだけで、そのときは DB の「ログインの有無・リフレッシュトークン・
+// メール」のどれかも必ず変わる。そこで、これらをまとめた印（signature）が前回読んだときから変わったときだけ読み直す
+// （アクセストークンは 1 時間ごとに入れ替わるので印には入れない）
+let credCache = null; // { text, sig }
+function dbSignature(token, user) {
+  return `${token ? 1 : 0}|${D.refreshOf(token)}|${D.userOf(user).email.toLowerCase()}`;
+}
+function readCred(force, sig) {
+  if (!force && credCache && credCache.sig === sig) return credCache.text;
+  let text;
+  try { text = K.read(); } catch { text = credCache ? credCache.text : null; } // 読めなければ前回の値のまま
+  credCache = { text, sig };
+  return text;
+}
+
+// { token, user, cred, email, userEmail, refresh }。
+//   token / user … DB の値そのまま（無ければ null）、cred … 資格情報の JSON（無ければ null）
+//   email     … このアカウントのメール（小文字）。資格情報を優先し、無ければ DB のユーザー情報から
+//   userEmail … DB のユーザー情報のメール（DB の値がどのアカウントのものかを確かめるため）
+//   refresh   … リフレッシュトークン（サインインし直したかの判定用。資格情報を優先）
+//   forceCred … true なら資格情報を必ず読み直す（起動時・切替の直前など）
+function readActive(forceCred) {
   const v = D.readKeys(dbFile, [C.OAUTH_KEY, C.USER_STATUS_KEY]);
   const token = D.hasToken(v[C.OAUTH_KEY]) ? v[C.OAUTH_KEY] : null;
-  const user = v[C.USER_STATUS_KEY];
-  return { token, user, email: D.userOf(user).email.toLowerCase() };
+  const user = v[C.USER_STATUS_KEY] || null;
+  const cred = readCred(forceCred, dbSignature(token, user));
+  const ci = cred ? K.infoOf(cred) : { email: '', refresh: '' };
+  const userEmail = D.userOf(user).email.toLowerCase();
+  return { token, user, cred, userEmail, email: ci.email || userEmail, refresh: ci.refresh || D.refreshOf(token) };
 }
 
 // ---------- スロット一覧・現在値 ----------
@@ -55,19 +82,30 @@ function readActive() {
 function getCurrent() { return (readText(C.CURRENT_FILE) || '').trim(); }
 function setCurrent(slot) { writeText(C.CURRENT_FILE, slot); }
 
-// 保存済みスロット（accounts\<名前>.token.txt があるもの）。数字順に並べる
+// 保存済みスロット（accounts\<名前>.cred.txt か <名前>.token.txt があるもの）。数字順に並べる
 function listSavedSlots() {
-  let names = [];
+  const names = new Set();
   try {
-    names = fs.readdirSync(C.ACCOUNTS_DIR)
-      .filter(f => f.endsWith('.token.txt'))
-      .map(f => f.slice(0, -'.token.txt'.length));
+    for (const f of fs.readdirSync(C.ACCOUNTS_DIR)) {
+      const m = f.match(/^(.+)\.(cred|token)\.txt$/);
+      if (m) names.add(m[1]);
+    }
   } catch { /* フォルダ未作成ならまだ 0 件 */ }
-  return names.sort((a, b) => (Number(a) - Number(b)) || a.localeCompare(b));
+  return [...names].sort((a, b) => (Number(a) - Number(b)) || a.localeCompare(b));
 }
 
-// スロットのアカウントを一意に表す ID（メールアドレス。同一アカウント判定に使う）
-function slotEmail(slot) { return D.userOf(readText(userPath(slot))).email.toLowerCase(); }
+// ログイン情報が保存されているか（資格情報か DB のトークンのどちらかがあればよい）
+function hasLogin(slot) { return fs.existsSync(credPath(slot)) || fs.existsSync(tokenPath(slot)); }
+
+// スロットのアカウントを一意に表す ID（メールアドレス。同一アカウント判定に使う）。資格情報のメールを優先する
+function slotEmail(slot) {
+  return K.infoOf(readText(credPath(slot)) || '').email || D.userOf(readText(userPath(slot))).email.toLowerCase();
+}
+
+// スロットに保存されているリフレッシュトークン（サインインし直したかの判定用）。資格情報を優先する
+function slotRefresh(slot) {
+  return K.infoOf(readText(credPath(slot)) || '').refresh || D.refreshOf(readText(tokenPath(slot)));
+}
 
 // 次に使う番号。「追加」の途中（current.txt だけ先に新番号になっている）ならその番号を使い回す
 function nextSlot() {
@@ -88,7 +126,7 @@ function listForView() {
     label: labelOf(slot),
     email: slotEmail(slot),
     current: slot === cur,
-    pending: !fs.existsSync(tokenPath(slot))
+    pending: !hasLogin(slot)
   }));
 }
 
@@ -106,27 +144,36 @@ function waitingMs() {
 
 // スロットのファイルを消す（「追加」でできた、メールの無い重複スロットの片付け用）
 function removeSlot(slot) {
-  for (const p of [tokenPath(slot), userPath(slot)]) {
+  for (const p of [tokenPath(slot), userPath(slot), credPath(slot)]) {
     try { fs.unlinkSync(p); } catch { /* 無ければそのまま */ }
   }
 }
 
-function sync() {
-  const { token, user, email } = readActive();
-  if (!token) { settle = null; return false; } // ログアウト状態（追加の途中など）なら何もしない
+//   forceCred … true なら資格情報を読み直す（起動時・切替の直前・手動の登録など）
+function sync(forceCred) {
+  const { token, user, cred, email, userEmail, refresh } = readActive(forceCred);
+  if (!token && !cred) { settle = null; return false; } // ログアウト状態（追加の途中など）なら何もしない
   const saved = listSavedSlots();
   let cur = getCurrent();
   let changed = false;
 
-  // トークンとメールは別々の行で、サインインの直後は書かれる時刻がずれる。
+  // トークンとメールは別々の行で、サインインの直後は書かれる時刻がずれる（資格情報が読めないときに起こりうる）。
   // リフレッシュトークンが保存済みと違う（= サインインし直した）のにメールが前の登録のままなら、
   // 別のアカウントのトークンかもしれないので、しばらく保存を待ってメールが更新されるのを待つ。
   // 待っても同じメールなら、同じアカウントでサインインし直しただけとみなして保存する
-  const newRefresh = D.refreshOf(token);
+  // 資格情報と DB はそれぞれ別のリフレッシュトークンを持つ（値が違うので比べられない）ので、どちらか一方でも
+  // 保存済みから変わっていれば「サインインし直した直後」とみなす。DB の行だけ先に別アカウントに変わり、
+  // メールと資格情報がまだ前のアカウントのまま、という瞬間に保存してしまわないため
+  const newRefresh = refresh;
   const curEmail = cur ? slotEmail(cur) : '';
-  const savedRefresh = cur ? D.refreshOf(readText(tokenPath(cur))) : '';
-  if (curEmail && email === curEmail && savedRefresh && newRefresh && newRefresh !== savedRefresh) {
-    if (!settle || settle.refresh !== newRefresh) settle = { refresh: newRefresh, since: Date.now() };
+  const savedRefresh = cur ? slotRefresh(cur) : '';
+  const dbRefresh = D.refreshOf(token);
+  const savedDbRefresh = cur ? D.refreshOf(readText(tokenPath(cur))) : '';
+  const credChanged = savedRefresh && newRefresh && newRefresh !== savedRefresh;
+  const dbChanged = savedDbRefresh && dbRefresh && dbRefresh !== savedDbRefresh;
+  if (curEmail && email === curEmail && (credChanged || dbChanged)) {
+    const mark = `${newRefresh}|${dbRefresh}`; // 待ちの対象。どちらかがさらに変わったら待ち直す
+    if (!settle || settle.refresh !== mark) settle = { refresh: mark, since: Date.now() };
     if (waitingMs() > 0) return false;
   }
   settle = null;
@@ -148,7 +195,7 @@ function sync() {
       // メールが届く前にトークンだけ保存していた新しいスロットは、重複したカードにならないよう消す。
       // 消すのは、そのスロットのトークンが今のサインインと同じ（= 同じアカウントの重複）か、トークンが無いときだけ。
       // 別のアカウントのトークンが入っているスロットは消さない（そのアカウントのログイン情報を失わないため）
-      const curRefresh = D.refreshOf(readText(tokenPath(cur)));
+      const curRefresh = slotRefresh(cur);
       if (!curRefresh || curRefresh === newRefresh) removeSlot(cur);
       cur = known;
       setCurrent(cur);
@@ -159,39 +206,46 @@ function sync() {
     return changed;
   }
 
-  if (readText(tokenPath(cur)) !== token) {
-    writeText(tokenPath(cur), token);
+  if (cred && readText(credPath(cur)) !== cred) {
+    writeText(credPath(cur), cred);
     changed = true;
   }
-  if (email && readText(userPath(cur)) !== user) {
-    writeText(userPath(cur), user);
-    changed = true;
+  // DB のトークンとユーザー情報は、DB のメールがこのアカウントと一致するときだけ保存する。
+  // サインインの直後は 2 行が書かれる時刻がずれ、別のアカウントの値が混ざっていることがあるため
+  // （メールがまだ無い・違うときは、前に保存した値を残して次の機会に保存する）
+  if (token && user && userEmail && userEmail === email) {
+    if (readText(tokenPath(cur)) !== token) { writeText(tokenPath(cur), token); changed = true; }
+    if (readText(userPath(cur)) !== user) { writeText(userPath(cur), user); changed = true; }
   }
   return changed;
 }
 
 // ---------- 切替・追加の準備 ----------
-// どちらも「終了後に DB へ書く値」を返すだけで、ここでは DB も current.txt も変えない
+// どちらも「終了後に DB・資格情報へ書く値」を返すだけで、ここでは DB も current.txt も変えない
 // （終了が取り消されたときに、何も変わっていない状態のままにするため）。
 
 // target スロットへの切替で書く値
 function planSwitch(target) {
-  const token = readText(tokenPath(target));
-  if (!token) throw new Error(`${labelOf(target)} はまだログインしていません`);
-  sync(); // 切替前に、今のアカウントの最新トークンを元のスロットへ書き戻す
-  // 表示用情報が無いスロットでは前のアカウントの情報を残さない（null = 行を消す。Antigravity が取り直す）
-  return { slot: target, from: getCurrent(), set: { [C.OAUTH_KEY]: token, [C.USER_STATUS_KEY]: readText(userPath(target)) } };
+  if (!hasLogin(target)) throw new Error(`${labelOf(target)} はまだログインしていません`);
+  sync(true); // 切替前に、今のアカウントの最新のログイン情報を元のスロットへ書き戻す
+  // 保存していない値（古い版で登録した資格情報など）は null = 消す。前のアカウントの情報を残さないため
+  // （残っていると、言語サーバーが前のアカウントでログインし直してしまう）
+  return {
+    slot: target, from: getCurrent(),
+    set: { [C.OAUTH_KEY]: readText(tokenPath(target)), [C.USER_STATUS_KEY]: readText(userPath(target)) },
+    cred: readText(credPath(target))
+  };
 }
 
 // 新しいアカウントを追加するため、ローカルのログイン情報だけを外す値。
 // Antigravity のサインアウトはサーバー側でトークンを失効させる可能性があるので使わない
 function planAdd() {
-  sync();
-  return { slot: nextSlot(), from: getCurrent(), set: { [C.OAUTH_KEY]: null, [C.USER_STATUS_KEY]: null } };
+  sync(true);
+  return { slot: nextSlot(), from: getCurrent(), set: { [C.OAUTH_KEY]: null, [C.USER_STATUS_KEY]: null }, cred: null };
 }
 
 module.exports = {
-  init, getDbFile, setDbFile, readText, writeText, labelOf, tokenPath, userPath,
-  getCurrent, setCurrent, listSavedSlots, listForView, slotEmail, readActive,
+  init, getDbFile, setDbFile, readText, writeText, labelOf, tokenPath, userPath, credPath,
+  getCurrent, setCurrent, listSavedSlots, listForView, slotEmail, slotRefresh, readActive,
   sync, waitingMs, planSwitch, planAdd
 };

@@ -30,6 +30,13 @@ const OAUTH_FIELD_REFRESH = 3;
 // リフレッシュトークンが変わった（= サインインし直した）のにメールが前のままのときは、
 // 別アカウントのトークンを前の登録へ上書きしないよう、この時間だけ保存を待ってメールの更新を待つ
 const SIGNIN_SETTLE_MS = 30 * 1000;
+// 言語サーバー（agy.exe）は、ログイン情報を Windows の資格情報マネージャにも持ち、起動時はこちらを読む
+// （DB の値だけを差し替えても、ここに前のアカウントが残っていると前のアカウントでログインし直してしまう）
+const CRED_TARGET = 'gemini:antigravity';
+const CRED_USER = 'antigravity';
+const CRED_TIMEOUT_MS = 30 * 1000;   // 資格情報の読み書き（PowerShell の起動を含む）を待つ最大時間
+// 補助プロセスが、言語サーバーの終了を待つ最大時間（終了前に資格情報を書くと、言語サーバーに上書きされうるため）
+const HUB_EXIT_WAIT_MS = 15 * 1000;
 // DB が書き込み中でロックされていたときに待つ時間
 const DB_BUSY_TIMEOUT_MS = 5000;
 
@@ -146,6 +153,7 @@ const WATCH_INTERVAL_MS = 1500;       // ファイル変化の確認間隔（fs.
 module.exports = {
   OAUTH_KEY, USER_STATUS_KEY, OAUTH_ENTRY_NAME, USER_STATUS_ENTRY_NAME,
   USER_STATUS_FIELD_NAME, USER_STATUS_FIELD_EMAIL, OAUTH_FIELD_REFRESH, SIGNIN_SETTLE_MS, DB_BUSY_TIMEOUT_MS,
+  CRED_TARGET, CRED_USER, CRED_TIMEOUT_MS, HUB_EXIT_WAIT_MS,
   DATA_DIR, ACCOUNTS_DIR, CURRENT_FILE, USAGE_CACHE_FILE, JOB_FILE, HELPER_LOG_FILE,
   QUIT_CANCEL_DETECT_MS, HELPER_WAIT_MAX_MS, HELPER_POLL_MS, HELPER_SETTLE_MS,
   LABEL_PREFIX, STATUS_PRIORITY, WARN_PERCENT, ERROR_PERCENT, STATUS_TICK_MS, WEEKDAYS,

@@ -13,15 +13,19 @@ const path = require('path');
 const { spawn } = require('child_process');
 const C = require('./config');
 const A = require('./accounts');
+const U = require('./usage');
 
-// plan … accounts.planSwitch / planAdd の戻り値 { slot, from, set }
+// plan … accounts.planSwitch / planAdd の戻り値 { slot, from, set, cred }
 // extensionPath … この拡張のフォルダ（補助プロセスのファイルの場所）
 function start(plan, extensionPath) {
   const job = {
     slot: plan.slot,
     from: plan.from, // 切替元のスロット。終了の直前に更新されたトークンを、補助プロセスがここへ保存する
     set: plan.set,
+    cred: plan.cred ?? null, // 資格情報マネージャへ書く値（null なら消す）
     dbFile: A.getDbFile(),
+    // 言語サーバー（agy.exe）のプロセス。補助プロセスはこれの終了も待ってから資格情報を書く
+    hubPids: U.liveHubPids(),
     // 拡張ホストは Antigravity のメインプロセスの子なので、親のプロセス ID がメインプロセス
     mainPid: process.ppid,
     // 拡張ホストは Antigravity 本体の exe で動いているので、その exe を起動し直せばよい

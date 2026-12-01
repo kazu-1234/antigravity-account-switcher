@@ -27,6 +27,25 @@ function saveCache(cache) {
 
 // ---------- 言語サーバーへの接続 ----------
 
+// プロセスが生きているか。signal 0 = 送らずに存在だけ確かめる（EPERM = 存在するが権限が無い）
+function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+
+// 生きている言語サーバーのプロセス ID の一覧（切替のとき、補助プロセスがこれらの終了を待つ）
+function liveHubPids() {
+  let files;
+  try { files = fs.readdirSync(C.HUB_DIR).filter(f => C.HUB_FILE_PATTERN.test(f)); } catch { return []; }
+  const pids = [];
+  for (const f of files) {
+    try {
+      const pid = JSON.parse(fs.readFileSync(path.join(C.HUB_DIR, f), 'utf8')).pid;
+      if (pid && pidAlive(pid)) pids.push(pid);
+    } catch { /* 読めないファイルは飛ばす */ }
+  }
+  return pids;
+}
+
 // 生きている言語サーバーの { httpPort, csrfToken }。見つからなければ null。
 // 前に起動したときの hub ファイルが残っていることがあるので、pid が生きているものだけを選び、新しいものを優先する
 function findHub() {
@@ -237,4 +256,4 @@ function applyView(cache, shared) {
   return out;
 }
 
-module.exports = { loadCache, refreshAll, applyView, parseQuota, parseStatus };
+module.exports = { loadCache, refreshAll, applyView, parseQuota, parseStatus, liveHubPids };
