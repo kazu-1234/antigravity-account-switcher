@@ -10,6 +10,11 @@
   const ERROR_PERCENT = 95;
   const TICK_MS = 30 * 1000; // 「あと◯時間」表示を描き直す間隔
   const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']; // Date.getDay() の 0=日 … 6=土
+  // 残量を分けて表示するグループ（拡張側の src/config.js の GROUPS と同じ key にする）
+  const GROUPS = [
+    { key: 'gemini', name: 'Gemini' },
+    { key: 'other', name: 'その他（Claude など）' }
+  ];
   // ==================
 
   let state = null;
@@ -69,6 +74,13 @@
     return row;
   }
 
+  // 5時間枠・週枠のバーを追加する。プランによっては片方の枠しか無いので、値がある枠だけを表示する
+  // （どちらも無いときは両方「--」）
+  function appendWindows(card, e) {
+    if (e?.fiveHour || !e?.weekly) card.append(bar('5時間', e?.fiveHour, false));
+    if (e?.weekly || !e?.fiveHour) card.append(bar('週', e?.weekly, true));
+  }
+
   function render() {
     if (!state) return;
     const list = $('list');
@@ -119,10 +131,32 @@
       card.append(email);
 
       if (state.usageEnabled && !s.pending) {
-        // プランによっては片方の枠しか無いので、値がある枠だけを表示する（どちらも無いときは両方「--」）
         const u = s.usage;
-        if (u?.fiveHour || !u?.weekly) card.append(bar('5時間', u?.fiveHour, false));
-        if (u?.weekly || !u?.fiveHour) card.append(bar('週', u?.weekly, true));
+        if (u?.groups && Object.keys(u.groups).length) {
+          // Gemini 系とその他（Claude など）を分けて表示する。残量情報が無いグループはその旨だけ出す
+          for (const g of GROUPS) {
+            const title = document.createElement('div');
+            title.className = 'group-title';
+            title.textContent = g.name;
+            card.append(title);
+            if (u.groups[g.key]) appendWindows(card, u.groups[g.key]);
+            else {
+              const none = document.createElement('div');
+              none.className = 'muted';
+              none.textContent = '残量情報なし（このプランでは使えない可能性があります）';
+              card.append(none);
+            }
+          }
+        } else {
+          appendWindows(card, u); // グループの情報が無い（まだ取得していない等）ときは全体の値で表示する
+        }
+        if (u?.credits) {
+          const cr = document.createElement('div');
+          cr.className = 'muted';
+          // 月の上限が分からない（0）ときは残りだけを出す
+          cr.textContent = `プロンプトクレジット ${u.credits.available}${u.credits.monthly ? ` / ${u.credits.monthly}` : ''}`;
+          card.append(cr);
+        }
         // 別の PC が取得した値を表示しているときは、いつの値かを示す（「設定の同期」で届いた値）
         if (s.usage?.remoteAt) {
           const note = document.createElement('div');

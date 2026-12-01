@@ -1,7 +1,9 @@
 // ステータスバー（VS Code 右下）の表示
 //
 // 項目 1: 現在のアカウント（例「登録1」）… クリックで切替（登録 2 つなら即切替、3 つ以上なら一覧）
-// 項目 2: 現在アカウントの残量（例「3時間52分 32% · 1週間(金曜) 18%」）… ツールチップに全登録の残量
+// 項目 2: 現在アカウントの残量。Gemini 系とその他（Claude など）を分けて表示する
+//         （例「Gemini 1週間(火曜) 100% | 他 3時間52分 32%」）。ピン留めしたモデル・クレジットも並べられる。
+//         … クリックで残量メニュー（モデルごとの一覧）、ツールチップに全登録の残量
 // メールアドレスはここには一切出さない（拡張のサイドバー内だけで表示する方針）。
 
 const vscode = require('vscode');
@@ -10,15 +12,15 @@ const A = require('./accounts');
 
 let accountItem, usageItem;
 
-// switchCommand … アカウント表示を押したとき（切替）、openCommand … 残量表示を押したとき（サイドバー）
-function create(context, switchCommand, openCommand) {
+// switchCommand … アカウント表示を押したとき（切替）、menuCommand … 残量表示を押したとき（残量メニュー）
+function create(context, switchCommand, menuCommand) {
   // 同じ優先度だと並びが不定になるので、アカウント → 残量 の順になるよう 1 ずらす
   accountItem = vscode.window.createStatusBarItem('agAccount.account', vscode.StatusBarAlignment.Right, C.STATUS_PRIORITY + 1);
   usageItem = vscode.window.createStatusBarItem('agAccount.usage', vscode.StatusBarAlignment.Right, C.STATUS_PRIORITY);
   accountItem.name = 'Antigravity アカウント';
   usageItem.name = 'Antigravity 残量';
   accountItem.command = switchCommand;
-  usageItem.command = openCommand;
+  usageItem.command = menuCommand;
   context.subscriptions.push(accountItem, usageItem);
   accountItem.show();
 }
@@ -60,37 +62,65 @@ function colorFor(entry) {
 function showFiveHour(e) { return !!e?.fiveHour || !e?.weekly; }
 function showWeekly(e) { return !!e?.weekly || !e?.fiveHour; }
 
-function update(cache, usageEnabled) {
+// 1 つの枠の組（全体 or グループ）を「3時間52分 32% · 1週間(金曜) 18%」の形にする
+function windowsText(e) {
+  const parts = [];
+  if (showFiveHour(e)) parts.push(`${fiveHourLabel(e?.fiveHour)} ${pctText(e?.fiveHour)}`);
+  if (showWeekly(e)) parts.push(`${weeklyLabel(e?.weekly)} ${pctText(e?.weekly)}`);
+  return parts.join(' · ');
+}
+
+// ツールチップ用の短い形「5時間 32% / 1週間 18%」
+function windowsShort(e) {
+  const vals = [];
+  if (showFiveHour(e)) vals.push(`5時間 ${pctText(e?.fiveHour)}`);
+  if (showWeekly(e)) vals.push(`1週間 ${pctText(e?.weekly)}`);
+  return vals.join(' / ');
+}
+
+// グループ（Gemini 系 / その他）があれば「Gemini …| 他 …」、無い（古いキャッシュ等）なら全体の値で表示する。
+//   forTooltip … true ならツールチップ用（グループは正式名、値は短い形）。
+//                false ならステータスバー用（グループは短い名前、値は残り時間・曜日付きの形）
+function groupsText(e, forTooltip) {
+  const present = C.GROUPS.filter(g => e?.groups?.[g.key]);
+  const values = forTooltip ? windowsShort : windowsText;
+  if (present.length === 0) return values(e);
+  return present.map(g => `${forTooltip ? g.name : g.short} ${values(e.groups[g.key])}`)
+    .join(forTooltip ? '、' : ' | ');
+}
+
+// opts … { pinned: ピン留めしたモデル ID の配列, showCredits: クレジットも表示するか }
+function update(cache, usageEnabled, opts = {}) {
   const cur = A.getCurrent();
   accountItem.text = `$(account) ${cur ? A.labelOf(cur) : 'Antigravity: 未登録'}`;
   accountItem.tooltip = 'Antigravity アカウント（クリックで切替）';
 
   if (!usageEnabled) { usageItem.hide(); return; }
   const e = cache[cur];
-  // 例「3時間52分 32% · 1週間(金曜) 18%」（5時間枠は残り時間、週枠はリセット曜日をラベルにする）。
-  // プランによっては片方の枠しか無いので、値がある枠だけを並べる
-  const parts = [];
-  if (showFiveHour(e)) parts.push(`${fiveHourLabel(e?.fiveHour)} ${pctText(e?.fiveHour)}`);
-  if (showWeekly(e)) parts.push(`${weeklyLabel(e?.weekly)} ${pctText(e?.weekly)}`);
-  usageItem.text = `$(pulse) ${parts.join(' · ')}`;
+  const parts = [groupsText(e, false)];
+  // ピン留めしたモデル（残量メニューで選んだもの）を後ろに並べる。例「Gemini 4 Hydrogen (High) 100%」
+  for (const id of opts.pinned || []) {
+    const m = (e?.models || []).find(x => x.id === id);
+    // リセット時刻を過ぎて 0% とみなした値には「(推定)」を付ける
+    if (m) parts.push(`${m.label} ${m.pct === null ? '利用不可' : `${Math.round(m.pct)}%${m.estimated ? '(推定)' : ''}`}`);
+  }
+  if (opts.showCredits && e?.credits) parts.push(`クレジット ${e.credits.available}`);
+  usageItem.text = `$(pulse) ${parts.join(' | ')}`;
   usageItem.backgroundColor = colorFor(e);
 
   // ツールチップ: 全登録の残量を一覧で（登録N だけで表示）
   const md = new vscode.MarkdownString();
-  md.appendMarkdown('**Antigravity 残量**（5時間枠 / 1週間枠）\n\n');
+  md.appendMarkdown('**Antigravity 残量**（5時間枠 / 1週間枠。クリックでモデルごとの一覧）\n\n');
   for (const s of A.listSavedSlots()) {
     const x = cache[s];
     const mark = s === cur ? '▶ ' : '';
     const err = x?.error ? `（${x.error}）` : '';
     // 別 PC の値・リセット後の推定値なら、その旨を添える
     const note = x?.remoteAt ? '（別の PC の値）' : (x?.fiveHour?.estimated || x?.weekly?.estimated ? '（推定）' : '');
-    const vals = [];
-    if (showFiveHour(x)) vals.push(`5時間 ${pctText(x?.fiveHour)}`);
-    if (showWeekly(x)) vals.push(`1週間 ${pctText(x?.weekly)}`);
-    md.appendMarkdown(`${mark}${A.labelOf(s)}: ${vals.join(' / ')}${note}${err}\n\n`);
+    md.appendMarkdown(`${mark}${A.labelOf(s)}: ${groupsText(x, true)}${note}${err}\n\n`);
   }
   usageItem.tooltip = md;
   usageItem.show();
 }
 
-module.exports = { create, update };
+module.exports = { create, update, fiveHourLabel, resetDate };

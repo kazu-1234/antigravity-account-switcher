@@ -2,7 +2,7 @@
   "name": "antigravity-account-switcher",
   "displayName": "Antigravity アカウント切替",
   "description": "Antigravity IDE のログインアカウントをサイドバーからワンクリックで切り替え、残量（5時間枠・週枠）を表示する（ローカル用）",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "local",
   "license": "MIT",
   "engines": { "vscode": "^1.101.0" },
@@ -27,6 +27,7 @@
       { "command": "agAccount.add", "title": "Antigravity: アカウントを追加" },
       { "command": "agAccount.register", "title": "Antigravity: 今のアカウントを登録" },
       { "command": "agAccount.refreshUsage", "title": "Antigravity: 残量を更新" },
+      { "command": "agAccount.showQuota", "title": "Antigravity: モデルごとの残量を表示" },
       { "command": "agAccount.checkUpdate", "title": "Antigravity: 拡張の更新を確認" }
     ],
     "configuration": {
@@ -42,6 +43,17 @@
           "default": 10,
           "minimum": 2,
           "description": "残量を取得する間隔（分）。起動中、毎時この倍数の分（既定 10 → :00, :10, :20 …）に ±20 秒ずらして取得する。2 未満は 2 として扱う"
+        },
+        "agAccount.quota.pinnedModels": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "ステータスバーに残量を表示するモデルの ID（ステータスバーの残量を押して開くメニューで、モデルを選ぶと追加・解除できる）"
+        },
+        "agAccount.quota.showPromptCredits": {
+          "type": "boolean",
+          "default": false,
+          "description": "ステータスバーにプロンプトクレジットの残りも表示する"
         },
         "agAccount.update.autoCheck": {
           "type": "boolean",

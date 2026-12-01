@@ -34,6 +34,8 @@ body {
 .err { color: var(--vscode-errorForeground); font-size: var(--font-small); margin-top: 4px; }
 
 .bar-row { margin-top: 6px; }
+/* グループ（Gemini / その他）の見出し。カードの中で区切りが分かるよう少し間を空ける */
+.group-title { margin-top: var(--gap); font-weight: 600; font-size: var(--font-small); }
 .bar-head { display: flex; justify-content: space-between; font-size: var(--font-small); }
 .track {
   height: var(--bar-height);

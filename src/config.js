@@ -79,6 +79,15 @@ const LS_QUOTA_METHOD = 'RetrieveUserQuotaSummary'; // 残量（グループ →
 const LS_STATUS_METHOD = 'GetUserStatus';           // ログイン中のメール（別アカウントの値を取り違えないための確認）
 // 枠（bucket）の window の値で 5時間枠・週枠を振り分ける。これに一致すれば週枠、それ以外は短い枠（5時間枠）として扱う
 const WEEKLY_WINDOW_PATTERN = /week/i;
+// グループ名・モデル名がこれに一致すれば Gemini 系、それ以外（Claude・GPT など）は「その他」として分けて表示する
+const GEMINI_PATTERN = /gemini/i;
+// 表示するグループの順番と名前（サイドバーとメニュー用 / ステータスバー用の短い名前）
+const GROUPS = [
+  { key: 'gemini', name: 'Gemini', short: 'Gemini' },
+  { key: 'other', name: 'その他（Claude など）', short: '他' }
+];
+// 残量メニューのバーの長さ（文字数）
+const MENU_BAR_WIDTH = 10;
 const HTTP_TIMEOUT_MS = 15000;
 // 接続そのものの失敗（再起動直後で言語サーバーがまだ起動していない等）のときだけ、
 // この時間待って 1 回だけ再試行する。サーバーが応答を返した失敗は再試行しない
@@ -141,6 +150,7 @@ module.exports = {
   QUIT_CANCEL_DETECT_MS, HELPER_WAIT_MAX_MS, HELPER_POLL_MS, HELPER_SETTLE_MS,
   LABEL_PREFIX, STATUS_PRIORITY, WARN_PERCENT, ERROR_PERCENT, STATUS_TICK_MS, WEEKDAYS,
   HUB_DIR, HUB_FILE_PATTERN, LS_SERVICE_PATH, LS_QUOTA_METHOD, LS_STATUS_METHOD, WEEKLY_WINDOW_PATTERN,
+  GEMINI_PATTERN, GROUPS, MENU_BAR_WIDTH,
   HTTP_TIMEOUT_MS, HTTP_RETRY_DELAY_MS,
   USAGE_INTERVAL_MIN_DEFAULT, USAGE_INTERVAL_MIN_FLOOR, SCHEDULE_JITTER_SEC, SHARED_FRESH_SEC, BACKOFF_MAX_MIN,
   SHARE_KEY_PREFIX, SHARE_ID_LENGTH,

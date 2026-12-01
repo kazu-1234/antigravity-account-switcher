@@ -7,7 +7,7 @@
 // 注意:
 //   - 「設定の同期」がオフ、または同期の対象から「UI の状態」を外していると届かない（その場合はローカルの値だけで表示）
 //   - 同期は数分おきなので、別 PC の値は少し遅れて届く
-//   - 置くのは使用率・リセット時刻・取得時刻だけ。トークン・メールアドレスは置かない
+//   - 置くのは使用率・リセット時刻・取得時刻（全体と、Gemini 系 / その他のグループ別）だけ。トークン・メールアドレスは置かない
 //     （キーもメールアドレスそのものではなく、そのハッシュにする）
 
 const crypto = require('crypto');
@@ -50,7 +50,9 @@ async function publish(cache) {
     const old = ctx.globalState.get(keyOf(email));
     if (old && old.okAt >= e.okAt) continue;
     try {
-      await ctx.globalState.update(keyOf(email), { okAt: e.okAt, fiveHour: e.fiveHour || null, weekly: e.weekly || null });
+      await ctx.globalState.update(keyOf(email), {
+        okAt: e.okAt, fiveHour: e.fiveHour || null, weekly: e.weekly || null, groups: e.groups || null
+      });
     } catch { /* 表示用なので書けなくても続行 */ }
   }
 }

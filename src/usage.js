@@ -86,20 +86,65 @@ function remainingOf(b) {
   return t > 0 ? 0 : 1;
 }
 
-// RetrieveUserQuotaSummary の応答から 5h / 1w を取り出す。
-// 応答: response.groups[]（モデルのグループ）→ buckets[]（枠。window が "weekly" など、remainingFraction、resetTime）。
-// グループが複数あるときは、それぞれの枠の種類で「一番使っている（残りが少ない）」ものを表示に使う。
-// 使用率は Claude 版と同じ向き（使った割合 %）にそろえる
+// グループ名・モデル名から、Gemini 系（'gemini'）かそれ以外（'other'。Claude・GPT など）かを決める
+function groupKeyOf(name) {
+  return C.GEMINI_PATTERN.test(String(name || '')) ? 'gemini' : 'other';
+}
+
+// a と b のうち「一番使っている（残りが少ない）」方。どちらかが null ならもう片方
+function worse(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  return b.pct > a.pct ? b : a;
+}
+
+// RetrieveUserQuotaSummary の応答から、グループ（Gemini 系 / その他）ごとの 5h / 1w を取り出す。
+// 応答: response.groups[]（モデルのグループ。displayName が "Gemini Models" など）
+//        → buckets[]（枠。window が "weekly" など、remainingFraction、resetTime）。
+// 同じ種類のグループ・枠が複数あるときは「一番使っている（残りが少ない）」ものを表示に使う。
+// 使用率は Claude 版と同じ向き（使った割合 %）にそろえる。
+// 戻り値: { fiveHour, weekly（全グループで一番使っているもの。ステータスバーの色や一覧に使う）, groups: { gemini, other } }
 function parseQuota(body) {
-  const pick = { fiveHour: null, weekly: null };
+  const groups = {};
+  let fiveHour = null, weekly = null;
   for (const g of body?.response?.groups || []) {
+    const key = groupKeyOf(`${g.displayName ?? g.display_name ?? ''} ${g.description ?? ''}`);
+    const dst = groups[key] = groups[key] || { fiveHour: null, weekly: null };
     for (const b of g.buckets || []) {
       const kind = C.WEEKLY_WINDOW_PATTERN.test(String(b.window || '')) ? 'weekly' : 'fiveHour';
-      const pct = (1 - remainingOf(b)) * 100;
-      if (!pick[kind] || pct > pick[kind].pct) pick[kind] = { pct, resetsAt: b.resetTime ?? b.reset_time ?? null };
+      const v = { pct: (1 - remainingOf(b)) * 100, resetsAt: b.resetTime ?? b.reset_time ?? null };
+      dst[kind] = worse(dst[kind], v);
+      if (kind === 'weekly') weekly = worse(weekly, v); else fiveHour = worse(fiveHour, v);
     }
   }
-  return pick;
+  return { fiveHour, weekly, groups };
+}
+
+// GetUserStatus の応答から、モデルごとの残量とプロンプトクレジットを取り出す。
+// models[]: { id, label, group, pct（使った割合 %。使えないモデルは null）, resetsAt, disabled }
+// quotaInfo が空で disabled のモデルは、このプランでは使えないモデル
+function parseStatus(status) {
+  const us = status?.userStatus || {};
+  const models = (us.cascadeModelConfigData?.clientModelConfigs || []).map(c => {
+    const q = c.quotaInfo ?? c.quota_info;
+    const disabled = !!c.disabled || !q;
+    const resetsAt = q?.resetTime ?? q?.reset_time ?? null;
+    return {
+      id: c.modelOrAlias?.model || c.modelId || c.label,
+      label: c.label || '',
+      group: groupKeyOf(c.label),
+      pct: disabled ? null : (1 - remainingOf(q)) * 100,
+      resetsAt: disabled ? null : resetsAt,
+      disabled
+    };
+  });
+  const plan = us.planStatus;
+  // protobuf の仕様で 0 の値は応答から省かれるので、planStatus があるのに項目が無いときは 0（使い切り）とみなす。
+  // monthly が分からないときは 0 にし、表示側で「残りだけ」を出す
+  const credits = plan
+    ? { available: Number(plan.availablePromptCredits) || 0, monthly: Number(plan.planInfo?.monthlyPromptCredits) || 0 }
+    : null;
+  return { models, credits };
 }
 
 // 使用中のアカウントの残量を取得する
@@ -111,7 +156,7 @@ async function fetchActive(slot) {
   const email = String(status?.userStatus?.email || '').toLowerCase();
   const want = A.slotEmail(slot);
   if (want && email && email !== want) throw new Error('アカウント確認中');
-  return parseQuota(await callLs(hub, C.LS_QUOTA_METHOD));
+  return { ...parseQuota(await callLs(hub, C.LS_QUOTA_METHOD)), ...parseStatus(status) };
 }
 
 // 使用中のスロットの残量を更新してキャッシュを返す。
@@ -135,7 +180,10 @@ function refreshAll(intervalMin, freshMs, force) {
       const u = await fetchActive(cur);
       // okAt … 実際に取得できた時刻。fetchedAt は失敗時も更新されるので、値の新しさの比較には okAt を使う
       const at = Date.now();
-      cache[cur] = { fetchedAt: at, okAt: at, fiveHour: u.fiveHour, weekly: u.weekly, error: null, failCount: 0 };
+      cache[cur] = {
+        fetchedAt: at, okAt: at, fiveHour: u.fiveHour, weekly: u.weekly,
+        groups: u.groups, models: u.models, credits: u.credits, error: null, failCount: 0
+      };
     } catch (e) {
       const failCount = (prev.failCount || 0) + 1;
       // 失敗するたびに間隔を 2 倍（上限あり）。古い数値は残して「取得不可」と併記する
@@ -168,13 +216,25 @@ function applyView(cache, shared) {
     let e = cache[slot] ? { ...cache[slot] } : {};
     const r = shared && shared[slot];
     if (r && r.okAt && r.okAt > (e.okAt || 0)) {
-      e = { ...e, fiveHour: r.fiveHour, weekly: r.weekly, okAt: r.okAt, remoteAt: r.okAt, error: null };
+      // モデルごとの値とクレジットは共有しない（量が多く、使用中の PC で見られれば足りるため）。
+      // 別 PC の値の方が新しいときは、古くなったローカルのモデル一覧は使わない
+      e = { ...e, fiveHour: r.fiveHour, weekly: r.weekly, groups: r.groups || null, models: null, credits: null,
+        okAt: r.okAt, remoteAt: r.okAt, error: null };
     }
     e.fiveHour = afterReset(e.fiveHour);
     e.weekly = afterReset(e.weekly);
+    if (e.groups) {
+      const g = {};
+      for (const [k, v] of Object.entries(e.groups)) g[k] = { fiveHour: afterReset(v?.fiveHour), weekly: afterReset(v?.weekly) };
+      e.groups = g;
+    }
+    if (Array.isArray(e.models)) {
+      // モデルも同じく、リセット時刻を過ぎていれば 0%（推定）とみなす
+      e.models = e.models.map(m => (m.pct === null ? m : { ...m, ...afterReset({ pct: m.pct, resetsAt: m.resetsAt }) }));
+    }
     out[slot] = e;
   }
   return out;
 }
 
-module.exports = { loadCache, refreshAll, applyView, parseQuota };
+module.exports = { loadCache, refreshAll, applyView, parseQuota, parseStatus };

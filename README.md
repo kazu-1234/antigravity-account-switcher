@@ -10,6 +10,9 @@ Antigravity IDE のログインアカウント（Google アカウント）を、
   - プランに無い枠（例: 週枠だけのプラン）は表示しない
   - 残量を取得できるのは使用中のアカウントだけ（Antigravity の言語サーバーが使用中のアカウントの値しか持たないため）。
     使っていないアカウントは前回の値を表示し、リセット時刻を過ぎた枠は 0%（推定）と表示
+- 残量は「Gemini」と「その他（Claude など）」に分けて表示（Antigravity はモデルのグループごとに上限がある）
+- ステータスバーの残量を押すと、モデルごとの残量メニューを表示（使用率・リセットまでの時間・残りのバー・プロンプトクレジット）
+  - メニューでモデルを選ぶと、そのモデルの残量をステータスバーにピン留め（もう一度選ぶと解除）
 - 別の PC で使っているアカウントの残量も、「設定の同期」経由で表示（「別の PC の値」と表示）
   - 「設定の同期」をオンにし、同期の対象に「UI の状態」を含めておく必要がある。同期は数分おきなので少し遅れて届く
 - 右下のステータスバーの「登録N」を押しても切替（登録が 2 つなら即切替、3 つ以上なら一覧から選択）
@@ -45,7 +48,7 @@ Antigravity IDE はログイン情報を `%APPDATA%\Antigravity IDE\User\globalS
 ## インストール
 ```
 npx @vscode/vsce package
-"%LOCALAPPDATA%\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension antigravity-account-switcher-0.1.0.vsix
+"%LOCALAPPDATA%\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension antigravity-account-switcher-0.2.0.vsix
 ```
 
 ## 設定
@@ -53,6 +56,8 @@ npx @vscode/vsce package
 |---|---|---|
 | `agAccount.usage.enabled` | `true` | 残量の取得・表示 |
 | `agAccount.usage.intervalMinutes` | `10` | 取得間隔（分、最小 2）。起動中、毎時この倍数の分に ±20 秒ずらして取得 |
+| `agAccount.quota.pinnedModels` | `[]` | ステータスバーに残量を表示するモデルの ID（残量メニューで追加・解除） |
+| `agAccount.quota.showPromptCredits` | `false` | ステータスバーにプロンプトクレジットの残りも表示 |
 | `agAccount.update.autoCheck` | `true` | 起動時に新しい版を確認して通知（6 時間に 1 回まで） |
 | `agAccount.resume.enabled` | `true` | 切替後にエージェントの画面を開き、直前の会話を続けられるようにする |
 

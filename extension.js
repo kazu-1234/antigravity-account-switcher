@@ -7,6 +7,7 @@
 //   src/usage.js     … 残量（5h / 1w）の取得
 //   src/busy.js      … Antigravity が処理中かどうかの判定
 //   src/statusbar.js … 右下のステータスバー表示
+//   src/quotamenu.js … 残量メニュー（モデルごとの一覧・ピン留め・クレジット）
 //   src/sidebar.js   … サイドバーのパネル
 //   src/update.js    … GitHub Releases からの自動更新
 //   src/resume.js    … 切替後に直前の会話を開き直す（会話の引継ぎ）
@@ -24,6 +25,7 @@ const statusbar = require('./src/statusbar');
 const update = require('./src/update');
 const resume = require('./src/resume');
 const share = require('./src/share');
+const quotaMenu = require('./src/quotamenu');
 const { SidebarProvider } = require('./src/sidebar');
 
 // ===== 調整値 =====
@@ -62,6 +64,21 @@ function usageIntervalMin() {
   const v = vscode.workspace.getConfiguration('agAccount').get('usage.intervalMinutes', C.USAGE_INTERVAL_MIN_DEFAULT);
   return Math.max(C.USAGE_INTERVAL_MIN_FLOOR, Number(v) || C.USAGE_INTERVAL_MIN_DEFAULT);
 }
+// ステータスバーにピン留めするモデル（残量メニューで選んだもの）。モデル ID の配列
+function pinnedModels() {
+  const v = vscode.workspace.getConfiguration('agAccount').get('quota.pinnedModels', []);
+  return Array.isArray(v) ? v : [];
+}
+function setPinnedModels(list) {
+  return vscode.workspace.getConfiguration('agAccount').update('quota.pinnedModels', list, vscode.ConfigurationTarget.Global);
+}
+// ステータスバーの表示の付け足し（ピン留めしたモデル・クレジット）
+function statusOpts() {
+  return {
+    pinned: pinnedModels(),
+    showCredits: vscode.workspace.getConfiguration('agAccount').get('quota.showPromptCredits', false)
+  };
+}
 
 // ---------- 表示更新 ----------
 
@@ -88,7 +105,7 @@ function getState() {
 }
 
 function refreshUI() {
-  try { statusbar.update(viewCache(), usageEnabled()); } catch { /* 表示だけなので無視 */ }
+  try { statusbar.update(viewCache(), usageEnabled(), statusOpts()); } catch { /* 表示だけなので無視 */ }
   sidebar?.post();
 }
 
@@ -300,7 +317,7 @@ function activate(context) {
   if (A.waitingMs() > 0) settleTimer = setTimeout(onCredentialChange, A.waitingMs() + 100);
   share.init(context); // 別 PC との残量の共有（同期するキーを VS Code に登録）
 
-  statusbar.create(context, 'agAccount.quickSwitch', 'agAccount.open');
+  statusbar.create(context, 'agAccount.quickSwitch', 'agAccount.showQuota');
 
   sidebar = new SidebarProvider(context.extensionUri, {
     getState,
@@ -324,6 +341,14 @@ function activate(context) {
     vscode.commands.registerCommand('agAccount.add', doAdd),
     vscode.commands.registerCommand('agAccount.register', doRegister),
     vscode.commands.registerCommand('agAccount.refreshUsage', () => refreshUsage(true)),
+    // 残量メニュー（ステータスバーの残量を押したとき）。使用中アカウントのモデルごとの一覧を出す
+    vscode.commands.registerCommand('agAccount.showQuota', () => quotaMenu.show({
+      getEntry: () => viewCache()[A.getCurrent()],
+      getPinned: pinnedModels,
+      setPinned: setPinnedModels,
+      refresh: () => refreshUsage(true),
+      openSidebar: () => vscode.commands.executeCommand(VIEW_CONTAINER_COMMAND)
+    })),
     // 手動の更新確認（コマンドパレット・設定画面のリンクから呼ばれる）
     vscode.commands.registerCommand('agAccount.checkUpdate', () => update.check(context, true)),
     vscode.workspace.onDidChangeConfiguration(e => {
@@ -343,7 +368,7 @@ function activate(context) {
   // ステータスバーの「残り 3時間52分」は時間とともに減るので、定期的に描き直す（キャッシュを読むだけ）。
   // 別 PC の値は「設定の同期」で globalState に届くだけで通知が無いが、この描き直し（サイドバーは上の busyTimer）で反映される
   const statusTimer = setInterval(() => {
-    try { statusbar.update(viewCache(), usageEnabled()); } catch { /* 表示だけなので無視 */ }
+    try { statusbar.update(viewCache(), usageEnabled(), statusOpts()); } catch { /* 表示だけなので無視 */ }
   }, C.STATUS_TICK_MS);
   context.subscriptions.push({ dispose: () => { clearTimeout(usageTimer); clearTimeout(settleTimer); clearInterval(busyTimer); clearInterval(statusTimer); } });
 
