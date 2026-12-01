@@ -4,3 +4,4 @@
 version_history.txt
 *.vsix
 HANDOFF.md
+.claude/**

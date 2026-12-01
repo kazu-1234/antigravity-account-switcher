@@ -3,3 +3,4 @@ node_modules/
 Backup/
 *_backup/
 version_history.txt
+.claude/
