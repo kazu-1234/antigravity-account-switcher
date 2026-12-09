@@ -12,7 +12,8 @@
 
 const fs = require('fs');
 const os = require('os');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
+const path = require('path');
 const C = require('../src/config');
 const D = require('../src/db');
 const A = require('../src/accounts');
@@ -75,6 +76,26 @@ function saveFrom(job) {
   if (now.user !== A.readText(A.userPath(job.from))) A.writeText(A.userPath(job.from), now.user);
 }
 
+// 補助プロセスの待ち中に、Antigravity が手で起動されていないか。
+// 起動中の本体はログイン情報をメモリに持ち、終了時に DB へ書き戻すので、その状態で書き換えても上書きされてしまう。
+// 本体のメインプロセス = exe と同じ名前で、コマンドラインに --type=（子プロセスの印）もこの補助プロセスのファイル名も無いもの
+function appRunning(exe) {
+  const name = path.basename(exe).replace(/'/g, "''");
+  const ps = `Get-CimInstance Win32_Process -Filter "Name='${name}'" | ForEach-Object { $_.CommandLine }`;
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', windowsHide: true, timeout: C.CRED_TIMEOUT_MS });
+  if (r.status !== 0) return false; // 確かめられないときは起動していないとみなす（切替を止めないため）
+  // 同じ exe を ELECTRON_RUN_AS_NODE で動かす言語サーバー（--node-ipc / --clientProcessId）や CLI（cli.js）、
+  // その他 .js を直接実行するプロセスは --type= を持たないが、本体ではないので数えない
+  const notMain = /--type=|apply-switch\.js|--node-ipc|--clientProcessId|\bcli\.js|\.js\b/;
+  return (r.stdout || '').split(/\r?\n/).some(l => l.trim() && !notMain.test(l));
+}
+
+// pid のプロセスが言語サーバー（HUB_PROCESS_NAME）か。tasklist の CSV 出力の 1 列目がプロセス名
+function isHubProcess(pid) {
+  const r = spawnSync('tasklist.exe', ['/FI', `PID eq ${Number(pid)}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true, timeout: C.CRED_TIMEOUT_MS });
+  return r.status === 0 && (r.stdout || '').toLowerCase().startsWith(`"${C.HUB_PROCESS_NAME.toLowerCase()}"`);
+}
+
 async function main() {
   const job = readJob();
   if (!job) { log('指示書が読めないので終了'); return; }
@@ -89,11 +110,24 @@ async function main() {
   }
   // 終了直前に取り消された場合もあるので、もう一度指示書を確かめる
   if (!fs.existsSync(jobFile)) { log('指示書が消された（終了が取り消された）ので中止'); return; }
-  // 言語サーバー（agy.exe）も終わるのを待つ（動いている間に資格情報を書くと、上書きされうるため）。
-  // 拡張ホストの子なので普通はすぐ終わる。待っても終わらなければそのまま進める
+  // 言語サーバー（agy.exe）も終わらせる。IDE を閉じてもしばらく残ることがあり、
+  //   - 残っている間に資格情報を書くと上書きされうる
+  //   - 前のアカウントのまま残ると、起動し直した IDE がそれにつながるおそれがある
+  // ため。少し待って終わらなければ終了させる（起動し直した IDE が新しく起動し直すので困らない）
   const hubStart = Date.now();
   while ((job.hubPids || []).some(alive) && Date.now() - hubStart < C.HUB_EXIT_WAIT_MS) await sleep(C.HELPER_POLL_MS);
+  for (const pid of (job.hubPids || []).filter(alive)) {
+    // 控えておいた番号が別のプロセスに使い回されていないか、終了させる前に名前を確かめる
+    if (!isHubProcess(pid)) { log(`プロセス ${pid} は言語サーバーではないので終了させない`); continue; }
+    try { process.kill(pid); log(`言語サーバー ${pid} を終了させた`); } catch (e) { log(`言語サーバー ${pid} を終了できない: ${e.message}`); }
+  }
   await sleep(C.HELPER_SETTLE_MS);
+
+  if (appRunning(job.exe)) {
+    log('Antigravity が既に起動し直されているので、書き換えを中止（切替するには Antigravity でもう一度切り替えてください）');
+    removeJob();
+    return;
+  }
 
   // 2. 書き換え
   // その前に、終了の直前に Antigravity が更新した切替元のトークンを、切替元のスロットへ保存しておく

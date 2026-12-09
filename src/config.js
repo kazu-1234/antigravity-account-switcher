@@ -35,8 +35,11 @@ const SIGNIN_SETTLE_MS = 30 * 1000;
 const CRED_TARGET = 'gemini:antigravity';
 const CRED_USER = 'antigravity';
 const CRED_TIMEOUT_MS = 30 * 1000;   // 資格情報の読み書き（PowerShell の起動を含む）を待つ最大時間
-// 補助プロセスが、言語サーバーの終了を待つ最大時間（終了前に資格情報を書くと、言語サーバーに上書きされうるため）
-const HUB_EXIT_WAIT_MS = 15 * 1000;
+// 補助プロセスが、言語サーバーの終了を待つ時間。過ぎても残っていれば終了させる
+// （IDE を閉じても言語サーバーはしばらく残ることがあり、長く待つと起動し直すまでが遅くなるため短めにする）
+const HUB_EXIT_WAIT_MS = 3 * 1000;
+// 言語サーバーのプロセス名（終了させる前に、控えておいた番号のプロセスが本当に言語サーバーか確かめる）
+const HUB_PROCESS_NAME = 'agy.exe';
 // DB が書き込み中でロックされていたときに待つ時間
 const DB_BUSY_TIMEOUT_MS = 5000;
 
@@ -153,7 +156,7 @@ const WATCH_INTERVAL_MS = 1500;       // ファイル変化の確認間隔（fs.
 module.exports = {
   OAUTH_KEY, USER_STATUS_KEY, OAUTH_ENTRY_NAME, USER_STATUS_ENTRY_NAME,
   USER_STATUS_FIELD_NAME, USER_STATUS_FIELD_EMAIL, OAUTH_FIELD_REFRESH, SIGNIN_SETTLE_MS, DB_BUSY_TIMEOUT_MS,
-  CRED_TARGET, CRED_USER, CRED_TIMEOUT_MS, HUB_EXIT_WAIT_MS,
+  CRED_TARGET, CRED_USER, CRED_TIMEOUT_MS, HUB_EXIT_WAIT_MS, HUB_PROCESS_NAME,
   DATA_DIR, ACCOUNTS_DIR, CURRENT_FILE, USAGE_CACHE_FILE, JOB_FILE, HELPER_LOG_FILE,
   QUIT_CANCEL_DETECT_MS, HELPER_WAIT_MAX_MS, HELPER_POLL_MS, HELPER_SETTLE_MS,
   LABEL_PREFIX, STATUS_PRIORITY, WARN_PERCENT, ERROR_PERCENT, STATUS_TICK_MS, WEEKDAYS,

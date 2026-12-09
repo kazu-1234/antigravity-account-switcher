@@ -51,7 +51,7 @@ v0.2.0 以前で登録したアカウントには資格情報が保存されて�
 ## インストール
 ```
 npx @vscode/vsce package
-"%LOCALAPPDATA%\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension antigravity-account-switcher-0.2.1.vsix
+"%LOCALAPPDATA%\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension antigravity-account-switcher-0.2.2.vsix
 ```
 
 ## 設定
